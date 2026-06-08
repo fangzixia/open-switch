@@ -1,0 +1,102 @@
+# open-switch 主配置文件示例
+# 启动：openswitch run -config configs/config.yaml
+
+# 节点唯一标识；单节点可保持默认；集群模式下写入 Redis 并用于呼叫亲和路由
+node_id: node-1
+
+http:
+  # HTTP 监听地址（API、/healthz、/metrics、/demo/ 等）
+  listen: ":8080"
+
+webrtc:
+  # 是否启用浏览器 WebRTC 网关（信令 API + RTP 桥接）
+  enabled: true
+  # STUN 服务器列表，用于 NAT 穿透；生产环境建议补充 TURN
+  stun_urls:
+    - stun:stun.l.google.com:19302
+  # 拨号计划中被叫前缀，匹配 webrtc:用户名 时转接至等待中的浏览器会话
+  wait_alias: "webrtc:"
+
+video:
+  # 是否启用视频路径；开启后 WebRTC 协商 PCMU + H.264（SIP 腿仍为音频）
+  enabled: true
+
+sip:
+  # SIP 信令监听地址（host:port）；":5060" 等价于 0.0.0.0:5060
+  listen: "0.0.0.0:5060"
+  # 传输协议：udp 或 tcp
+  transport: udp
+  # 写入 SDP 的对外 IP；NAT/公网部署时填公网地址，留空则自动探测
+  external_ip: ""
+  # Digest 认证域（REGISTER/INVITE 挑战中的 realm）
+  realm: open-switch
+  # 分机账号（已废弃）：请使用 openswitch extension add 写入数据库，勿再配置 users
+  users: {}
+  # 是否启用 SIP over TLS（需同时配置 cert_file / key_file）
+  tls_enabled: false
+  cert_file: ""
+  key_file: ""
+  # 媒体加密：none（明文 RTP）、sdes、dtls
+  srtp_mode: none
+
+dialplan:
+  # 静态拨号计划 YAML 路径（规则自上而下，首条匹配生效）
+  file: configs/dialplan.yaml
+
+cdr:
+  # 是否记录话单（CDR）
+  enabled: true
+  # CDR 专用数据库 DSN；留空则使用 database.dsn
+  dsn: ""
+  # 无数据库时的回退文件（JSON Lines 格式）
+  fallback_file: data/cdr.jsonl
+
+recording:
+  # 是否启用录音（桥接建立后落盘占位文件，RTP 捕获扩展点）
+  enabled: true
+  # 录音文件目录
+  dir: data/recordings
+
+rate_limit:
+  # 最大并发呼叫数（超限拒绝新建）
+  max_concurrent: 500
+  # 每秒新建呼叫上限（令牌桶，作用于 WebRTC/外呼等 POST API）
+  max_cps: 50
+
+shutdown:
+  # 收到 SIGTERM 后等待现有会话结束的最长时间，超时后强制退出
+  drain_timeout: 30s
+
+# 音频编解码优先级列表（如 PCMU、PCMA、opus）
+codecs:
+  - PCMU
+  - PCMA
+
+cluster:
+  # 是否启用多节点集群（依赖 Redis 心跳与呼叫亲和）
+  enabled: false
+  # 节点向 Redis 发送心跳的间隔
+  heartbeat_interval: 10s
+  # 节点在 Redis 中的存活 TTL（超时视为离线）
+  node_ttl: 30s
+  # 单节点最大并发呼叫数（用于负载均衡决策）
+  max_calls_per_node: 500
+  # 对外公布的 HTTP 地址（供其他节点/客户端访问，默认同 http.listen）
+  advertise_http: ":8080"
+  # 对外公布的 SIP 地址（默认同 sip.listen）
+  advertise_sip: "0.0.0.0:5060"
+
+redis:
+  # Redis 地址（集群模式必填，如 127.0.0.1:6379）
+  addr: ""
+  password: ""
+  db: 0
+
+database:
+  # PostgreSQL 连接串；管理数据（分机/坐席/IVR）与 CDR 共用
+  # 密码含特殊字符需 URL 编码，例如 postgres@123 中的 @ 写成 %40
+  dsn: "postgres://openswitch:openswitch@127.0.0.1:5432/openswitch?sslmode=disable"
+
+admin:
+  # 管理 API 鉴权令牌；留空则不校验（仅建议开发环境）
+  token: ""

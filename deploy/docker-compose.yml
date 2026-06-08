@@ -1,0 +1,62 @@
+# SME 推荐：postgres + openswitch（单进程服务）
+# 监控: docker compose --profile observability up
+# 集群: docker compose --profile cluster up
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: openswitch
+      POSTGRES_PASSWORD: openswitch
+      POSTGRES_DB: openswitch
+    ports:
+      - "5432:5432"
+    volumes:
+      - openswitch_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openswitch"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  openswitch:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+      - "5060:5060/udp"
+      - "5060:5060/tcp"
+    volumes:
+      - ./configs/config.example.yaml:/app/configs/config.yaml:ro
+      - ./data:/app/data
+    command: ["/app/openswitch", "run", "-config", "/app/configs/config.yaml"]
+
+  redis:
+    profiles: ["cluster"]
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  prometheus:
+    profiles: ["observability"]
+    image: prom/prometheus:v2.54.1
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  grafana:
+    profiles: ["observability"]
+    image: grafana/grafana:11.4.0
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+
+volumes:
+  openswitch_pg:

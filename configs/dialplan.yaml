@@ -1,0 +1,36 @@
+# open-switch 静态拨号计划
+# 路径由主配置 dialplan.file 指定（默认即本文件）
+# 规则自上而下匹配，命中第一条后停止；也可用 CLI 写入数据库规则（openswitch dialplan rule add）
+
+rules:
+  # 被叫以 webrtc: 开头 → 转接至浏览器 WebRTC 等待会话
+  # 示例：bob 拨打 webrtc:alice，alice 需先在 /demo/ 点击「注册等待」
+  - match:
+      # 被叫号码前缀匹配（与 webrtc.wait_alias 配置一致，默认 webrtc:）
+      to_prefix: "webrtc:"
+    # 动作：webrtc — 去掉前缀后的用户名作为 WebRTC 目标
+    action: webrtc
+    # target: ""  # 可选；非空时覆盖被叫中的用户名部分
+
+  # 拒接指定号码（须放在 bridge 兜底规则之前，否则永远不会命中）
+  - match:
+      # 被叫精确匹配
+      to: "0000"
+      # from: ""         # 可选；主叫精确匹配
+      # from_prefix: ""  # 可选；主叫前缀匹配
+    # 动作：hangup — 直接挂断，不建立桥接
+    action: hangup
+    # SIP 挂断原因（如 CALL_REJECTED、USER_BUSY）；留空则使用默认原因
+    cause: "CALL_REJECTED"
+
+  # 兜底规则：其余呼叫均 SIP B2B 桥接到原始被叫号码
+  - match: {}  # 空 match 表示不限制主被叫，匹配任意呼叫
+    # 动作：bridge — 发起第二路 SIP 呼叫并桥接媒体
+    action: bridge
+    # target: ""  # 可选；非空时改写桥接目标（如统一转接到 1000）
+
+  # 示例：IVR 入口（需先在数据库配置 IVR 流程，并启用 PostgreSQL）
+  # - match:
+  #     to_prefix: "ivr:"
+  #   action: ivr
+  #   target: main  # IVR 流程名称（openswitch ivr flow add 创建）

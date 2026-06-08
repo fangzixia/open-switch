@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>open-switch WebRTC Demo</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+    label { display: block; margin-top: 0.75rem; }
+    button { margin: 0.5rem 0.5rem 0 0; padding: 0.5rem 1rem; }
+    #log { background: #111; color: #9f9; padding: 1rem; height: 180px; overflow: auto; font-size: 12px; margin-top: 1rem; }
+    video { width: 100%; max-width: 320px; background: #000; margin-top: 0.5rem; }
+    audio { display: block; margin-top: 0.5rem; width: 100%; }
+  </style>
+</head>
+<body>
+  <h1>open-switch WebRTC</h1>
+  <p>音频 PCMU + 可选 H.264 视频（SIP 侧仍为音频，视频仅在浏览器链路协商）。</p>
+
+  <label>本端用户（等待 SIP 呼叫 <code>webrtc:用户@主机</code>）
+    <input id="user" value="alice" />
+  </label>
+  <label>SIP 被叫（浏览器主叫）
+    <input id="to" value="bob" />
+  </label>
+
+  <button id="btnWait">注册等待</button>
+  <button id="btnCall">呼叫 SIP</button>
+  <button id="btnHangup" disabled>挂断</button>
+
+  <video id="local" autoplay muted playsinline></video>
+  <video id="remote" autoplay playsinline></video>
+  <audio id="remoteAudio" autoplay playsinline></audio>
+  <pre id="log"></pre>
+
+  <script>
+    const logEl = document.getElementById('log');
+    const log = (m) => { logEl.textContent += m + '\n'; logEl.scrollTop = logEl.scrollHeight; };
+
+    let pc = null, callId = null, localStream = null;
+
+    async function api(path, body) {
+      const r = await fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!r.ok) throw new Error(await r.text());
+      return r.json();
+    }
+
+    async function getMedia() {
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+      document.getElementById('local').srcObject = localStream;
+      return localStream;
+    }
+
+    function makePC() {
+      pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+      pc.ontrack = (e) => {
+        if (e.track.kind === 'video') {
+          document.getElementById('remote').srcObject = e.streams[0];
+        } else {
+          document.getElementById('remoteAudio').srcObject = e.streams[0];
+        }
+        log('track ' + e.track.kind);
+      };
+      pc.oniceconnectionstatechange = () => log('ice: ' + pc.iceConnectionState);
+      return pc;
+    }
+
+    async function gatherOffer() {
+      const stream = await getMedia();
+      for (const t of stream.getTracks()) pc.addTrack(t, stream);
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await new Promise((res) => {
+        if (pc.iceGatheringState === 'complete') return res();
+        pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') res(); };
+      });
+      return { type: pc.localDescription.type, sdp: pc.localDescription.sdp };
+    }
+
+    async function applyAnswer(sdp) {
+      await pc.setRemoteDescription(sdp);
+    }
+
+    document.getElementById('btnWait').onclick = async () => {
+      try {
+        makePC();
+        const offer = await gatherOffer();
+        const user = document.getElementById('user').value.trim();
+        const res = await api('/api/v1/webrtc/wait', { user, sdp: offer });
+        callId = res.call_id;
+        await applyAnswer(res.sdp);
+        log('waiting ' + user + ', video=' + res.video);
+        document.getElementById('btnHangup').disabled = false;
+      } catch (e) { log('error: ' + e.message); }
+    };
+
+    document.getElementById('btnCall').onclick = async () => {
+      try {
+        makePC();
+        const offer = await gatherOffer();
+        const to = document.getElementById('to').value.trim();
+        const res = await api('/api/v1/webrtc/call', { to, sdp: offer });
+        callId = res.call_id;
+        await applyAnswer(res.sdp);
+        log('calling ' + to);
+        document.getElementById('btnHangup').disabled = false;
+      } catch (e) { log('error: ' + e.message); }
+    };
+
+    document.getElementById('btnHangup').onclick = async () => {
+      if (callId) await fetch('/api/v1/sessions/' + callId + '/hangup', { method: 'POST' });
+      if (pc) pc.close();
+      if (localStream) localStream.getTracks().forEach(t => t.stop());
+      callId = null; pc = null; localStream = null;
+      document.getElementById('btnHangup').disabled = true;
+      log('hangup');
+    };
+  </script>
+</body>
+</html>
